@@ -161,6 +161,7 @@ const fs = `
   uniform int signal_primaries;
   uniform int use_bgr;
   uniform float target_headroom_log2;
+  uniform float output_srgb_undo_gamma;
   varying vec2 texcoord;
 
   ` + fs_constants + `
@@ -287,6 +288,16 @@ const fs = `
   }
   vec3 linearToSrgb(vec3 c) {
     return vec3(linearToSrgb(c.r), linearToSrgb(c.g), linearToSrgb(c.b));
+  }
+  float linearToPureGamma(float x, float gamma) {
+    if (x == 0.0)
+      return 0.0;
+    return sign(x) * pow(abs(x), 1.0 / gamma);
+  }
+  vec3 linearToPureGamma(vec3 c, float gamma) {
+    return vec3(linearToPureGamma(c.r, gamma),
+                linearToPureGamma(c.g, gamma),
+                linearToPureGamma(c.b, gamma));
   }
 
   float pqSignalToNits(float v) {
@@ -878,8 +889,12 @@ const fs = `
     // Convert from rec2020 to P3.
     c = xyzd50_to_p3 * rec2020_to_xyzd50 * c;
 
-    // Convert to sRGB-encoded.
-    c = linearToSrgb(c);
+    // Convert to sRGB-encoded, or un-do a reinterpretation of sRGB as pure gamma.
+    if (output_srgb_undo_gamma > 0.0) {
+      c = linearToPureGamma(c, output_srgb_undo_gamma);
+    } else {
+      c = linearToSrgb(c);
+    }
 
     gl_FragColor.rgb = c;
   }`;
@@ -1005,6 +1020,19 @@ let draw = function() {
   gl.uniform1f(gl.getUniformLocation(program, 'hlg_peak_nits'), HlgPeak.value);
   gl.uniform1i(gl.getUniformLocation(program, 'hlg_ootf_per_channel'), HLG_PerChannel.checked);
   gl.uniform1f(gl.getUniformLocation(program, 'raise_gamma'), RaiseGamma.value);
+
+  let output_srgb_undo_gamma = 0.0;
+  if (SrgbUndo22.checked) {
+    output_srgb_undo_gamma = 2.2;
+  } else if (SrgbUndo24.checked) {
+    output_srgb_undo_gamma = 2.4;
+  } else if (SrgbUndoCustom.checked) {
+    let custom_gamma = parseFloat(SrgbUndoCustomGamma.value);
+    if (Number.isFinite(custom_gamma) && custom_gamma > 0.0) {
+      output_srgb_undo_gamma = custom_gamma;
+    }
+  }
+  gl.uniform1f(gl.getUniformLocation(program, 'output_srgb_undo_gamma'), output_srgb_undo_gamma);
 
   gl.uniform1f(gl.getUniformLocation(program, 'tonemap_weight_maxRGB'), ToneMapCurveMaxRGB.value);
   gl.uniform1f(gl.getUniformLocation(program, 'tonemap_weight_RpGpBp'), ToneMapCurveRpGpBp.value);
@@ -1446,6 +1474,11 @@ function main() {
       'RadioHLG_OOTF_5f': RadioHLG_OOTF_5f.checked,
       'MixModeParallel': MixModeParallel.checked,
       'MixModeComponentFirst': MixModeComponentFirst.checked,
+      'SrgbUndoNone': SrgbUndoNone.checked,
+      'SrgbUndo22': SrgbUndo22.checked,
+      'SrgbUndo24': SrgbUndo24.checked,
+      'SrgbUndoCustom': SrgbUndoCustom.checked,
+      'SrgbUndoCustomGamma': SrgbUndoCustomGamma.value,
     };
   }
 
@@ -1475,6 +1508,10 @@ function main() {
   });
 
   HLG_Lw_Nits.addEventListener('input', function (evt) {
+    onChange();
+  });
+  SrgbUndoCustomGamma.addEventListener('input', function (evt) {
+    SrgbUndoCustom.checked = true;
     onChange();
   });
 
@@ -1662,6 +1699,25 @@ function main() {
 
       <input type="radio" id="MixModeComponentFirst" onchange='onChange();' name="mix_mode">
       <label for="MixModeComponentFirst">Component-first</label>
+  </p>
+
+  <hr>
+
+  <p>
+      Undo sRGB as pure gamma:<br>
+      <input type="radio" id="SrgbUndoNone" onchange='onChange();' name="srgb_undo_mode" checked="true">
+      <label for="SrgbUndoNone">Off (piecewise)</label>
+
+      <input type="radio" id="SrgbUndo22" onchange='onChange();' name="srgb_undo_mode">
+      <label for="SrgbUndo22">2.2</label>
+
+      <input type="radio" id="SrgbUndo24" onchange='onChange();' name="srgb_undo_mode">
+      <label for="SrgbUndo24">2.4</label>
+
+      <br>
+      <input type="radio" id="SrgbUndoCustom" onchange='onChange();' name="srgb_undo_mode">
+      <label for="SrgbUndoCustom">Custom:</label>
+      <input id="SrgbUndoCustomGamma" type="number" min="0.1" max="10" value="2.2" step="0.01" style="width:60px;" onchange='SrgbUndoCustom.checked = true; onChange();'/>
   </p>
 
 </td>
